@@ -7,7 +7,6 @@ node_modules/
 dist/
 adapters/
 .gsd/
-.gemini/
 .agents/
 .agent/
 GSD-STYLE.md
