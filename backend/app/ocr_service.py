@@ -2,6 +2,7 @@ import base64
 import json
 import re
 import httpx
+from openai import AsyncOpenAI
 
 from .config import settings
 
@@ -36,38 +37,7 @@ def _extract_json(raw_text: str) -> dict | None:
     return None
 
 
-async def extract_clinical_ocr(image_bytes: bytes, mime_type: str = "image/png") -> dict:
-    """Run Gemini Vision OCR on an uploaded clinical/prescription image."""
-    if not image_bytes:
-        raise RuntimeError("Uploaded image is empty.")
-
-    clean_mime = mime_type.split(";")[0].strip() or "image/png"
-    if not settings.gemini_api_key:
-        raise RuntimeError("GEMINI_API_KEY is required for Vision OCR image-to-text extraction.")
-
-    b64 = base64.b64encode(image_bytes).decode("ascii")
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-3.1-flash-lite-preview:generateContent?key={settings.gemini_api_key}"
-    )
-    payload = {
-        "contents": [
-            {
-                "parts": [
-                    {"text": OCR_PROMPT},
-                    {"inline_data": {"mime_type": clean_mime, "data": b64}},
-                ]
-            }
-        ]
-    }
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(url, json=payload)
-        if resp.status_code != 200:
-            raise RuntimeError(f"OCR service returned status {resp.status_code}")
-        data = resp.json()
-        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-        raw = "".join(p.get("text", "") for p in parts).strip()
-
+def _format_ocr_result(raw: str) -> dict:
     parsed = _extract_json(raw)
     if not parsed:
         return {
@@ -84,3 +54,57 @@ async def extract_clinical_ocr(image_bytes: bytes, mime_type: str = "image/png")
         "prescription": str(parsed.get("prescription", "")).strip(),
         "notes": str(parsed.get("notes", "")).strip(),
     }
+
+
+async def extract_clinical_ocr(image_bytes: bytes, mime_type: str = "image/png") -> dict:
+    """Run Vision OCR on an uploaded clinical/prescription image using Groq Vision or Gemini."""
+    if not image_bytes:
+        raise RuntimeError("Uploaded image is empty.")
+
+    clean_mime = mime_type.split(";")[0].strip() or "image/png"
+    b64 = base64.b64encode(image_bytes).decode("ascii")
+
+    if settings.groq_api_key:
+        client = AsyncOpenAI(api_key=settings.groq_api_key, base_url="https://api.groq.com/openai/v1")
+        resp = await client.chat.completions.create(
+            model="meta-llama/llama-4-scout-17b-16e-instruct",
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": OCR_PROMPT},
+                        {"type": "image_url", "image_url": {"url": f"data:{clean_mime};base64,{b64}"}},
+                    ],
+                }
+            ],
+            temperature=0.1,
+            max_tokens=700,
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        return _format_ocr_result(raw)
+
+    if settings.gemini_api_key:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"gemini-3.1-flash-lite-preview:generateContent?key={settings.gemini_api_key}"
+        )
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": OCR_PROMPT},
+                        {"inline_data": {"mime_type": clean_mime, "data": b64}},
+                    ]
+                }
+            ]
+        }
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(url, json=payload)
+            if resp.status_code != 200:
+                raise RuntimeError(f"OCR service returned status {resp.status_code}: {resp.text[:200]}")
+            data = resp.json()
+            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            raw = "".join(p.get("text", "") for p in parts).strip()
+            return _format_ocr_result(raw)
+
+    raise RuntimeError("No Vision OCR key configured (set GROQ_API_KEY or GEMINI_API_KEY).")

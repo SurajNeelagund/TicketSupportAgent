@@ -1,6 +1,7 @@
 import json
 import re
 import httpx
+from openai import AsyncOpenAI
 
 from .config import settings
 from .voice_pipecat import transcribe_audio
@@ -35,6 +36,25 @@ def _extract_json(raw_text: str) -> dict | None:
     return None
 
 
+def _format_voice_result(transcript: str, raw_json_text: str) -> dict:
+    parsed = _extract_json(raw_json_text)
+    if parsed:
+        return {
+            "raw_text": transcript,
+            "patient_name": str(parsed.get("patient_name", "")).strip(),
+            "symptoms": str(parsed.get("symptoms", "")).strip(),
+            "prescription": str(parsed.get("prescription", "")).strip(),
+            "notes": str(parsed.get("notes", "")).strip(),
+        }
+    return {
+        "raw_text": transcript,
+        "patient_name": "",
+        "symptoms": transcript,
+        "prescription": "",
+        "notes": "",
+    }
+
+
 async def extract_clinical_from_voice(
     audio_bytes: bytes, mime_type: str = "audio/webm", filename: str = "dictation.webm"
 ) -> dict:
@@ -42,6 +62,17 @@ async def extract_clinical_from_voice(
     transcript = await transcribe_audio(audio_bytes, mime_type=mime_type, filename=filename)
     if not transcript:
         raise RuntimeError("No speech detected in recording. Please speak clearly and try again.")
+
+    if settings.groq_api_key:
+        client = AsyncOpenAI(api_key=settings.groq_api_key, base_url="https://api.groq.com/openai/v1")
+        resp = await client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=[{"role": "user", "content": f"{VOICE_EXTRACT_PROMPT}\n\nDoctor Dictation:\n{transcript}"}],
+            temperature=0.1,
+            max_tokens=400,
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        return _format_voice_result(transcript, raw)
 
     if settings.gemini_api_key:
         url = (
@@ -59,20 +90,6 @@ async def extract_clinical_from_voice(
                 data = resp.json()
                 parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
                 raw = "".join(p.get("text", "") for p in parts).strip()
-                parsed = _extract_json(raw)
-                if parsed:
-                    return {
-                        "raw_text": transcript,
-                        "patient_name": str(parsed.get("patient_name", "")).strip(),
-                        "symptoms": str(parsed.get("symptoms", "")).strip(),
-                        "prescription": str(parsed.get("prescription", "")).strip(),
-                        "notes": str(parsed.get("notes", "")).strip(),
-                    }
+                return _format_voice_result(transcript, raw)
 
-    return {
-        "raw_text": transcript,
-        "patient_name": "",
-        "symptoms": transcript,
-        "prescription": "",
-        "notes": "",
-    }
+    return _format_voice_result(transcript, "")
