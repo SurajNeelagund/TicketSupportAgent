@@ -112,14 +112,19 @@ async def transcribe_audio(
         raise RuntimeError("Empty audio recording received.")
 
     if settings.groq_api_key:
-        client = AsyncOpenAI(api_key=settings.groq_api_key, base_url="https://api.groq.com/openai/v1")
-        bio = io.BytesIO(audio_bytes)
-        bio.name = filename
-        transcription = await client.audio.transcriptions.create(
-            model="whisper-large-v3-turbo",
-            file=bio,
-        )
-        return (transcription.text or "").strip()
+        try:
+            client = AsyncOpenAI(api_key=settings.groq_api_key, base_url="https://api.groq.com/openai/v1")
+            bio = io.BytesIO(audio_bytes)
+            bio.name = filename
+            transcription = await client.audio.transcriptions.create(
+                model="whisper-large-v3-turbo",
+                file=bio,
+            )
+            return (transcription.text or "").strip()
+        except Exception as exc:
+            print(f"[VOICE_STT] Groq Whisper failed ({type(exc).__name__}: {exc})")
+            if not settings.gemini_api_key:
+                raise RuntimeError(f"Groq Whisper failed: {exc}") from exc
 
     if settings.gemini_api_key:
         clean_mime = mime_type.split(";")[0].strip() or "audio/webm"
