@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+*.db
+.env
+node_modules/
+dist/
+adapters/
+.gsd/
+.gemini/
+.agents/
+.agent/
+GSD-STYLE.md
+INTERVIEW_PREP_GUIDE.md
+PROJECT_RULES.md
+model_capabilities.yaml
