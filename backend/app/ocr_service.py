@@ -65,23 +65,28 @@ async def extract_clinical_ocr(image_bytes: bytes, mime_type: str = "image/png")
     b64 = base64.b64encode(image_bytes).decode("ascii")
 
     if settings.groq_api_key:
-        client = AsyncOpenAI(api_key=settings.groq_api_key, base_url="https://api.groq.com/openai/v1")
-        resp = await client.chat.completions.create(
-            model="meta-llama/llama-4-scout-17b-16e-instruct",
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": OCR_PROMPT},
-                        {"type": "image_url", "image_url": {"url": f"data:{clean_mime};base64,{b64}"}},
-                    ],
-                }
-            ],
-            temperature=0.1,
-            max_tokens=700,
-        )
-        raw = (resp.choices[0].message.content or "").strip()
-        return _format_ocr_result(raw)
+        try:
+            client = AsyncOpenAI(api_key=settings.groq_api_key, base_url="https://api.groq.com/openai/v1")
+            resp = await client.chat.completions.create(
+                model="meta-llama/llama-4-scout-17b-16e-instruct",
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": OCR_PROMPT},
+                            {"type": "image_url", "image_url": {"url": f"data:{clean_mime};base64,{b64}"}},
+                        ],
+                    }
+                ],
+                temperature=0.1,
+                max_tokens=700,
+            )
+            raw = (resp.choices[0].message.content or "").strip()
+            return _format_ocr_result(raw)
+        except Exception as exc:
+            print(f"[OCR] Groq Vision failed ({type(exc).__name__}: {exc})")
+            if not settings.gemini_api_key:
+                raise RuntimeError(f"Groq Vision OCR failed: {exc}") from exc
 
     if settings.gemini_api_key:
         url = (
