@@ -12,9 +12,9 @@ class Settings:
     """Application settings loaded from environment variables."""
 
     def __init__(self) -> None:
-        self.groq_api_key: str = os.getenv("GROQ_API_KEY", "").strip()
-        self.gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
-        self.openrouter_api_key: str = os.getenv("OPENROUTER_API_KEY", "").strip()
+        self.groq_api_key: str = os.getenv("GROQ_API_KEY", "").strip().strip('"').strip("'")
+        self.gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip().strip('"').strip("'")
+        self.openrouter_api_key: str = os.getenv("OPENROUTER_API_KEY", "").strip().strip('"').strip("'")
         self.llm_provider: str = os.getenv("LLM_PROVIDER", "auto").strip().lower()
         self.escalation_max_turns: int = int(os.getenv("ESCALATION_MAX_TURNS", "6"))
         self.min_turns_before_escalate: int = int(os.getenv("MIN_TURNS_BEFORE_ESCALATE", "2"))
@@ -35,10 +35,10 @@ class Settings:
                 return "openrouter"
             if self.llm_provider == "demo":
                 return "demo"
-        if self.groq_api_key:
-            return "groq"
         if self.gemini_api_key:
             return "gemini"
+        if self.groq_api_key:
+            return "groq"
         if self.openrouter_api_key:
             return "openrouter"
         return "demo"

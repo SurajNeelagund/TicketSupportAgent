@@ -127,6 +127,34 @@ def _demo_agent_reply(
     unresolved = bool(UNRESOLVED_PATTERNS.search(user_message))
     can_escalate_now = ai_turns_so_far >= settings.min_turns_before_escalate
 
+    # Check if doctor wants to add/create/save a new patient record (even in demo fallback)
+    if re.search(r"\b(add|create|save|log|new)\b.*\b(patient|record)\b", user_message, re.IGNORECASE):
+        name_match = re.search(
+            r"(?:patient(?:\s+named|\s+name\s+is|\s+is)?|named|for)\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)",
+            user_message,
+        )
+        patient_name = name_match.group(1).strip() if name_match else "New Patient"
+        sym_match = re.search(r"symptoms?\s*(?:are|is|:)?\s*([^.;]+)", user_message, re.IGNORECASE)
+        rx_match = re.search(r"(?:prescribed(?:\s+him|\s+her)?|prescription|rx)\s*(?:is|are|:)?\s*([^.;]+)", user_message, re.IGNORECASE)
+        symptoms = sym_match.group(1).strip() if sym_match else user_message[:140]
+        prescription = rx_match.group(1).strip() if rx_match else ""
+        return AIDecision(
+            reply=(
+                f"I have saved the clinical record for {patient_name} to Patient Records & OCR "
+                f"(Symptoms: {symptoms}" + (f"; Prescription: {prescription}" if prescription else "") + "). "
+                "You can view or edit it anytime in the Patient Records tab."
+            ),
+            should_escalate=False,
+            category="Platform & EHR",
+            provider_used="demo",
+            new_record={
+                "patient_name": patient_name,
+                "symptoms": symptoms,
+                "prescription": prescription,
+                "notes": "Logged via Doctor Assistant",
+            },
+        )
+
     # Check if doctor is asking about any saved patient record
     if clinical_records:
         for rec in clinical_records:
@@ -266,62 +294,73 @@ async def generate_support_reply(
         messages.append({"role": role, "content": item["content"]})
     messages.append({"role": "user", "content": user_message})
 
-    try:
-        response = await client.chat.completions.create(
-            model=model,
-            messages=messages,
-            temperature=0.25,
-            max_tokens=600,
-        )
-        raw = response.choices[0].message.content or ""
-        parsed = _extract_json(raw)
-        if not parsed or "reply" not in parsed:
-            should_esc = is_urgent or (can_escalate_now and (force_human or turn_limit_reached))
+    provider_order = [settings.active_provider()]
+    for fallback_p in ["gemini", "groq", "openrouter"]:
+        if fallback_p not in provider_order:
+            provider_order.append(fallback_p)
+
+    for prov in provider_order:
+        client_info = _get_client_and_model(prov)
+        if client_info is None:
+            continue
+        client, model = client_info
+        try:
+            response = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=0.25,
+                max_tokens=600,
+            )
+            raw = response.choices[0].message.content or ""
+            parsed = _extract_json(raw)
+            if not parsed or "reply" not in parsed:
+                should_esc = is_urgent or (can_escalate_now and (force_human or turn_limit_reached))
+                return AIDecision(
+                    reply=raw.strip() or "Doctor, could you share a bit more detail so I can troubleshoot this for you?",
+                    should_escalate=should_esc,
+                    ticket_subject="Doctor support escalation" if should_esc else "",
+                    ticket_summary=f"Escalated after {ai_turns_so_far + 1} turns. Latest: {user_message[:200]}" if should_esc else "",
+                    priority="urgent" if is_urgent else "medium",
+                    provider_used=prov,
+                )
+
+            llm_wants_escalate = bool(parsed.get("should_escalate", False))
+            should_escalate = is_urgent or (
+                can_escalate_now
+                and (
+                    llm_wants_escalate
+                    or force_human
+                    or (turn_limit_reached and bool(UNRESOLVED_PATTERNS.search(user_message)))
+                )
+            )
+            priority = str(parsed.get("priority") or "medium").lower()
+            if is_urgent:
+                priority = "urgent"
+            elif priority not in {"low", "medium", "high", "urgent"}:
+                priority = "medium"
+
+            new_record = parsed.get("new_record")
+            if not isinstance(new_record, dict) or not str(new_record.get("patient_name") or "").strip():
+                new_record = None
+            else:
+                new_record = {
+                    "patient_name": str(new_record.get("patient_name") or "").strip(),
+                    "symptoms": str(new_record.get("symptoms") or "").strip(),
+                    "prescription": str(new_record.get("prescription") or "").strip(),
+                    "notes": str(new_record.get("notes") or "").strip(),
+                }
+
             return AIDecision(
-                reply=raw.strip() or "Doctor, could you share a bit more detail so I can troubleshoot this for you?",
-                should_escalate=should_esc,
-                ticket_subject="Doctor support escalation" if should_esc else "",
-                ticket_summary=f"Escalated after {ai_turns_so_far + 1} turns. Latest: {user_message[:200]}" if should_esc else "",
-                priority="urgent" if is_urgent else "medium",
-                provider_used=provider,
+                reply=str(parsed["reply"]).strip(),
+                should_escalate=should_escalate,
+                ticket_subject=str(parsed.get("ticket_subject") or "Doctor Support Escalation")[:240],
+                ticket_summary=str(parsed.get("ticket_summary") or f"Escalated after AI triage: {user_message[:200]}"),
+                category=str(parsed.get("category") or "Platform & EHR")[:60],
+                priority=priority,
+                provider_used=prov,
+                new_record=new_record,
             )
+        except Exception as exc:
+            print(f"[AI_AGENT] Provider '{prov}' failed ({type(exc).__name__}: {exc}), trying next fallback")
 
-        llm_wants_escalate = bool(parsed.get("should_escalate", False))
-        should_escalate = is_urgent or (
-            can_escalate_now
-            and (
-                llm_wants_escalate
-                or force_human
-                or (turn_limit_reached and bool(UNRESOLVED_PATTERNS.search(user_message)))
-            )
-        )
-        priority = str(parsed.get("priority") or "medium").lower()
-        if is_urgent:
-            priority = "urgent"
-        elif priority not in {"low", "medium", "high", "urgent"}:
-            priority = "medium"
-
-        new_record = parsed.get("new_record")
-        if not isinstance(new_record, dict) or not str(new_record.get("patient_name") or "").strip():
-            new_record = None
-        else:
-            new_record = {
-                "patient_name": str(new_record.get("patient_name") or "").strip(),
-                "symptoms": str(new_record.get("symptoms") or "").strip(),
-                "prescription": str(new_record.get("prescription") or "").strip(),
-                "notes": str(new_record.get("notes") or "").strip(),
-            }
-
-        return AIDecision(
-            reply=str(parsed["reply"]).strip(),
-            should_escalate=should_escalate,
-            ticket_subject=str(parsed.get("ticket_subject") or "Doctor Support Escalation")[:240],
-            ticket_summary=str(parsed.get("ticket_summary") or f"Escalated after AI triage: {user_message[:200]}"),
-            category=str(parsed.get("category") or "Platform & EHR")[:60],
-            priority=priority,
-            provider_used=provider,
-            new_record=new_record,
-        )
-    except Exception as exc:
-        print(f"[AI_AGENT] Provider '{provider}' failed ({type(exc).__name__}: {exc}), using demo fallback")
-        return _demo_agent_reply(user_message, ai_turns_so_far, clinical_records)
+    return _demo_agent_reply(user_message, ai_turns_so_far, clinical_records)

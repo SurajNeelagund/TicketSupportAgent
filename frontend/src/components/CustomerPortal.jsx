@@ -93,7 +93,7 @@ export default function CustomerPortal({ health, activeDoctor }) {
         if (data) setConversation(data);
         else localStorage.removeItem(STORAGE_KEY);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   useEffect(() => {
@@ -189,8 +189,14 @@ export default function CustomerPortal({ health, activeDoctor }) {
           setConversation(null);
           throw new Error("Your previous session expired after a server restart. Please click Start Chat again.");
         }
-        const err = await res.json();
-        throw new Error(err.detail || "Failed to send message");
+        const raw = await res.text();
+        let msg = `Failed to send message (${res.status})`;
+        try {
+          msg = JSON.parse(raw).detail || msg;
+        } catch {
+          if (raw) msg = raw.slice(0, 140);
+        }
+        throw new Error(msg);
       }
       const data = await res.json();
       setConversation((prev) => {
@@ -243,8 +249,14 @@ export default function CustomerPortal({ health, activeDoctor }) {
           setConversation(null);
           throw new Error("Your previous session expired after a server restart. Please click Start Chat again.");
         }
-        const err = await res.json();
-        throw new Error(err.detail || "Voice processing failed");
+        const raw = await res.text();
+        let msg = `Voice processing failed (${res.status})`;
+        try {
+          msg = JSON.parse(raw).detail || msg;
+        } catch {
+          if (raw) msg = raw.slice(0, 140);
+        }
+        throw new Error(msg);
       }
       const data = await res.json();
       setConversation((prev) => {
@@ -295,8 +307,8 @@ export default function CustomerPortal({ health, activeDoctor }) {
       const preferredMime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : "";
+          ? "audio/webm"
+          : "";
 
       const recorder = preferredMime
         ? new MediaRecorder(stream, { mimeType: preferredMime })
@@ -547,10 +559,10 @@ export default function CustomerPortal({ health, activeDoctor }) {
               recording
                 ? `Recording 0:${String(recordSeconds).padStart(2, "0")} — Tap stop to send voice...`
                 : isResolved
-                ? "This session is resolved. Click 'New Session' to start another."
-                : isHuman
-                ? "Message the On-Call Doctor / Ops Desk..."
-                : "Type a message or tap the mic to speak..."
+                  ? "This session is resolved. Click 'New Session' to start another."
+                  : isHuman
+                    ? "Message the On-Call Doctor / Ops Desk..."
+                    : "Type a message or tap the mic to speak..."
             }
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}

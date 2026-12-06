@@ -58,38 +58,44 @@ def _format_voice_result(transcript: str, raw_json_text: str) -> dict:
 async def extract_clinical_from_voice(
     audio_bytes: bytes, mime_type: str = "audio/webm", filename: str = "dictation.webm"
 ) -> dict:
-    """Transcribe doctor's voice dictation and extract structured clinical record fields."""
+    """Transcribe doctor's voice dictation and extract structured clinical record fields (Gemini first, Groq fallback)."""
     transcript = await transcribe_audio(audio_bytes, mime_type=mime_type, filename=filename)
     if not transcript:
         raise RuntimeError("No speech detected in recording. Please speak clearly and try again.")
 
-    if settings.groq_api_key:
-        client = AsyncOpenAI(api_key=settings.groq_api_key, base_url="https://api.groq.com/openai/v1")
-        resp = await client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
-            messages=[{"role": "user", "content": f"{VOICE_EXTRACT_PROMPT}\n\nDoctor Dictation:\n{transcript}"}],
-            temperature=0.1,
-            max_tokens=400,
-        )
-        raw = (resp.choices[0].message.content or "").strip()
-        return _format_voice_result(transcript, raw)
-
     if settings.gemini_api_key:
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-3.1-flash-lite-preview:generateContent?key={settings.gemini_api_key}"
-        )
-        payload = {
-            "contents": [
-                {"parts": [{"text": f"{VOICE_EXTRACT_PROMPT}\n\nDoctor Dictation:\n{transcript}"}]}
-            ]
-        }
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(url, json=payload)
-            if resp.status_code == 200:
-                data = resp.json()
-                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-                raw = "".join(p.get("text", "") for p in parts).strip()
-                return _format_voice_result(transcript, raw)
+        try:
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"gemini-3.1-flash-lite-preview:generateContent?key={settings.gemini_api_key}"
+            )
+            payload = {
+                "contents": [
+                    {"parts": [{"text": f"{VOICE_EXTRACT_PROMPT}\n\nDoctor Dictation:\n{transcript}"}]}
+                ]
+            }
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(url, json=payload)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    raw = "".join(p.get("text", "") for p in parts).strip()
+                    return _format_voice_result(transcript, raw)
+        except Exception as exc:
+            print(f"[VOICE_REC] Gemini extraction failed: {exc}")
+
+    if settings.groq_api_key:
+        try:
+            client = AsyncOpenAI(api_key=settings.groq_api_key, base_url="https://api.groq.com/openai/v1")
+            resp = await client.chat.completions.create(
+                model="llama-3.3-70b-versatile",
+                messages=[{"role": "user", "content": f"{VOICE_EXTRACT_PROMPT}\n\nDoctor Dictation:\n{transcript}"}],
+                temperature=0.1,
+                max_tokens=400,
+            )
+            raw = (resp.choices[0].message.content or "").strip()
+            return _format_voice_result(transcript, raw)
+        except Exception as exc:
+            print(f"[VOICE_REC] Groq extraction failed: {exc}")
 
     return _format_voice_result(transcript, "")

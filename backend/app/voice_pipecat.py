@@ -107,9 +107,47 @@ async def synthesize_speech_b64(text: str) -> str:
 async def transcribe_audio(
     audio_bytes: bytes, mime_type: str = "audio/webm", filename: str = "audio.webm"
 ) -> str:
-    """Transcribe browser-recorded microphone audio using Groq Whisper or Gemini multimodal audio."""
+    """Transcribe browser-recorded audio prioritizing Gemini first, with Groq Whisper fallback."""
     if not audio_bytes:
         raise RuntimeError("Empty audio recording received.")
+
+    last_error = ""
+    if settings.gemini_api_key:
+        try:
+            clean_mime = mime_type.split(";")[0].strip() or "audio/webm"
+            b64 = base64.b64encode(audio_bytes).decode("ascii")
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"gemini-3.1-flash-lite-preview:generateContent?key={settings.gemini_api_key}"
+            )
+            payload = {
+                "contents": [
+                    {
+                        "parts": [
+                            {
+                                "text": (
+                                    "Transcribe the user's spoken words accurately into plain text. "
+                                    "Output ONLY the transcription, with no quotes or extra commentary. "
+                                    "If there is only silence or noise, output exactly: [no speech]"
+                                )
+                            },
+                            {"inline_data": {"mime_type": clean_mime, "data": b64}},
+                        ]
+                    }
+                ]
+            }
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                resp = await client.post(url, json=payload)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    text = "".join(p.get("text", "") for p in parts).strip()
+                    return "" if text == "[no speech]" else text
+                last_error = f"Audio transcription failed ({resp.status_code}): {resp.text[:200]}"
+                print(f"[VOICE_STT] {last_error}")
+        except Exception as exc:
+            last_error = f"Gemini audio failed: {exc}"
+            print(f"[VOICE_STT] {last_error}")
 
     if settings.groq_api_key:
         try:
@@ -122,44 +160,7 @@ async def transcribe_audio(
             )
             return (transcription.text or "").strip()
         except Exception as exc:
-            print(f"[VOICE_STT] Groq Whisper failed ({type(exc).__name__}: {exc})")
-            if not settings.gemini_api_key:
-                raise RuntimeError(f"Groq Whisper failed: {exc}") from exc
+            last_error = f"Groq Whisper failed: {exc}"
+            print(f"[VOICE_STT] {last_error}")
 
-    if settings.gemini_api_key:
-        clean_mime = mime_type.split(";")[0].strip() or "audio/webm"
-        b64 = base64.b64encode(audio_bytes).decode("ascii")
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-3.1-flash-lite-preview:generateContent?key={settings.gemini_api_key}"
-        )
-        payload = {
-            "contents": [
-                {
-                    "parts": [
-                        {
-                            "text": (
-                                "Transcribe the user's spoken words accurately into plain text. "
-                                "Output ONLY the transcription, with no quotes or extra commentary. "
-                                "If there is only silence or noise, output exactly: [no speech]"
-                            )
-                        },
-                        {"inline_data": {"mime_type": clean_mime, "data": b64}},
-                    ]
-                }
-            ]
-        }
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            resp = await client.post(url, json=payload)
-            if resp.status_code != 200:
-                err_body = resp.text[:200]
-                print(f"[VOICE_STT] Gemini audio error {resp.status_code} (mime={clean_mime}): {err_body}")
-                raise RuntimeError(f"Audio transcription failed ({resp.status_code}): {err_body}")
-            data = resp.json()
-            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            text = "".join(p.get("text", "") for p in parts).strip()
-            if text == "[no speech]":
-                return ""
-            return text
-
-    raise RuntimeError("No voice transcription key configured. Please type your message or configure a key.")
+    raise RuntimeError(last_error or "No voice transcription key configured. Please type your message or configure a key.")
