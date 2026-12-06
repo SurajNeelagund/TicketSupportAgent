@@ -147,7 +147,9 @@ async def transcribe_audio(
         async with httpx.AsyncClient(timeout=25.0) as client:
             resp = await client.post(url, json=payload)
             if resp.status_code != 200:
-                raise RuntimeError(f"Audio transcription failed ({resp.status_code})")
+                err_body = resp.text[:200]
+                print(f"[VOICE_STT] Gemini audio error {resp.status_code} (mime={clean_mime}): {err_body}")
+                raise RuntimeError(f"Audio transcription failed ({resp.status_code}): {err_body}")
             data = resp.json()
             parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
             text = "".join(p.get("text", "") for p in parts).strip()

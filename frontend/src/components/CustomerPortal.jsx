@@ -184,6 +184,11 @@ export default function CustomerPortal({ health, activeDoctor }) {
         body: JSON.stringify({ content: clean, channel: "text" }),
       });
       if (!res.ok) {
+        if (res.status === 404) {
+          localStorage.removeItem(STORAGE_KEY);
+          setConversation(null);
+          throw new Error("Your previous session expired after a server restart. Please click Start Chat again.");
+        }
         const err = await res.json();
         throw new Error(err.detail || "Failed to send message");
       }
@@ -233,6 +238,11 @@ export default function CustomerPortal({ health, activeDoctor }) {
         body: formData,
       });
       if (!res.ok) {
+        if (res.status === 404) {
+          localStorage.removeItem(STORAGE_KEY);
+          setConversation(null);
+          throw new Error("Your previous session expired after a server restart. Please click Start Chat again.");
+        }
         const err = await res.json();
         throw new Error(err.detail || "Voice processing failed");
       }
