@@ -3,7 +3,9 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
+for env_candidate in [Path("/etc/secrets/.env"), BASE_DIR.parent / ".env", BASE_DIR / ".env"]:
+    if env_candidate.is_file():
+        load_dotenv(env_candidate)
 
 
 class Settings:
