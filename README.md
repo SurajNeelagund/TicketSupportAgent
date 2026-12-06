@@ -1,8 +1,8 @@
-# MedPulse MD — AI & Pipecat Voice Patient Support System
+# MedPulse MD — Doctor-Centric Support, On-Call Escalation & Clinical OCR
 
-An industrial-grade, minimal-architecture **Patient Customer Support & Ticket Escalation System** built for a doctor-first healthcare platform.
+An industrial-grade, minimal-architecture **Physician Operations, Ticket Escalation & Clinical OCR Workspace** built for a doctor-first healthcare platform.
 
-Patients interact with a **Tier-1 AI Assistant** (via **Text** or **Pipecat Voice**) for non-clinical support—doctor appointment scheduling, telehealth video troubleshooting, lab report/prescription status, and billing/insurance queries. When an issue cannot be resolved by AI (or involves urgent/clinical/billing intervention), the system **automatically raises a structured ticket** and hands the live conversation over to a **Care Coordinator (Human Agent)** via WebSockets.
+Doctors interact with a **Tier-1 AI Assistant** (via **Text** or **Voice**) to resolve EHR/chart sync issues, telehealth room problems, e-prescription (EPCS) errors, and schedule workflows. When an issue remains unresolved—or when a doctor needs to **reach out to an On-Call Specialist or Medical Operations**—the system **raises a structured ticket (`DOC-1001`)** and connects them live via WebSockets. In addition, the **Doctor Workspace (`/workspace`)** provides an **AI Vision OCR tool** where doctors upload prescription/clinical note images to extract and store **Symptoms, Prescriptions, and Notes**.
 
 > **Architecture & Scaling Doc:** See [ARCHITECTURE.md](./ARCHITECTURE.md) for the Phase 1 system architecture diagram, design decisions, and Phase 2+ scaling roadmap.
 
@@ -10,43 +10,16 @@ Patients interact with a **Tier-1 AI Assistant** (via **Text** or **Pipecat Voic
 
 ## Key Capabilities
 
-- **Healthcare-Safe Tier-1 AI Agent**:
-  - Enforces strict clinical guardrails (never diagnoses or prescribes; immediately directs emergency symptoms to `911`/ER and raises an `URGENT` ticket).
-  - Performs structured JSON triage: generates `reply`, `should_escalate`, `ticket_subject`, `ticket_summary`, `category`, and `priority`.
-  - Supports free-tier LLM providers (**Groq** `llama-3.3-70b-versatile`, **Google Gemini** `gemini-2.5-flash`, **OpenRouter** free models) with a **zero-key built-in fallback** so it runs out of the box.
-- **Pipecat Voice Pipeline (`pipecat-ai`)**:
-  - Real-time voice processing through a Pipecat `Pipeline` (`SupportLLMProcessor` → `EdgeTTSProcessor`) using free Microsoft neural TTS (`edge-tts`) and browser Web Speech API / optional Groq Whisper STT.
-  - Voice transcripts and replies are logged directly into the shared conversation so human agents see the full voice history upon escalation.
-- **Seamless Human Handoff (`/agent`)**:
-  - Real-time WebSocket updates (`/ws/chat/{id}` and `/ws/agent`) let a Care Coordinator claim a ticket (`MED-1001`, etc.), view the AI/voice transcript, and continue the exact same conversation live.
+- **Doctor-Centric Tier-1 AI Assistant (`/`)**:
+  - Assists physicians with EHR/charting, Telehealth rooms, E-Prescriptions, clinic schedules, and peer specialist routing.
+  - Multi-turn troubleshooting gate (`MIN_TURNS_BEFORE_ESCALATE=2`) ensures the AI attempts resolution before raising a ticket, while **Urgent On-Call Specialist** requests escalate immediately with `URGENT` priority.
+- **Doctor Workspace & Clinical OCR (`/workspace`)**:
+  - Physician KPI dashboard (Digitized Clinical Records, Logged Prescriptions, Active Support Tickets).
+  - **Image-to-Text OCR Tool:** Upload handwritten or printed prescription/clinical images (`PNG`, `JPG`, `WEBP`) to automatically extract **Patient Name, Symptoms, Prescription, Clinical Notes, and Raw Text**, then save to searchable patient records.
+- **On-Call & Medical Ops Desk (`/agent`)**:
+  - Real-time WebSocket ticket queue where On-Call Doctors / Medical Ops claim tickets (`DOC-1001`), use one-click **Quick Reply** & **Quick Resolve** presets, and continue the conversation live.
 - **Minimal, AI-Heavy Architecture**:
-  - Zero ORM or heavy database overhead—uses an async-safe in-memory state store (`app/store.py`) so all intelligence and latency budget go into real-time AI triage, Pipecat voice synthesis, and WebSocket delivery.
-
----
-
-## Project Structure
-
-```text
-TicketSupportAgent/
-├── backend/
-│   ├── app/
-│   │   ├── main.py           # FastAPI REST + WebSockets + SPA static serving
-│   │   ├── ai_agent.py       # Healthcare Tier-1 AI triage & clinical guardrails
-│   │   ├── voice_pipecat.py  # Pipecat Pipeline (LLM + Edge-TTS + optional Whisper)
-│   │   ├── store.py          # Minimal async in-memory conversation & ticket store
-│   │   ├── ws_manager.py     # Real-time WebSocket hub (Patient <-> Care Coordinator)
-│   │   └── config.py         # Environment & free-tier LLM provider resolution
-│   ├── .env.example
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── App.jsx
-│   │   └── components/
-│   │       ├── CustomerPortal.jsx  # Patient chat + Pipecat voice UI
-│   │       └── AgentDashboard.jsx  # Care Coordinator ticket queue & live chat
-│   └── package.json
-└── Dockerfile
-```
+  - Zero ORM or heavy DB overhead—uses an async-safe in-memory state store (`app/store.py`) so all intelligence and latency go into real-time AI triage, multimodal OCR, voice processing, and WebSocket delivery.
 
 ---
 
@@ -70,14 +43,13 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 
-# Optional: add a free Groq or Gemini API key for full LLM responses
-cp .env.example .env
-
+cp .env.example .env   # Add GEMINI_API_KEY (or GROQ_API_KEY)
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 ### 3. Open the Application
-- **Patient Support Portal:** `http://localhost:8000/`
-- **Care Coordinator Desk (Human Agent):** `http://localhost:8000/agent`
+- **Doctor Assistant:** `http://localhost:8000/`
+- **Doctor Workspace & OCR:** `http://localhost:8000/workspace`
+- **On-Call & Support Desk:** `http://localhost:8000/agent`
 
-> **Optional Docker Run:** `docker build -t medpulse-support . && docker run -p 8000:8000 medpulse-support`
+> **Optional Docker Run:** `docker build -t medpulse-md . && docker run -p 8000:8000 -e GEMINI_API_KEY=your_key medpulse-md`

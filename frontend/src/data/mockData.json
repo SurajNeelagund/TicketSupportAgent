@@ -1,0 +1,70 @@
+{
+  "doctors": [
+    {
+      "id": "doc-1",
+      "name": "Dr. Ananya Rao",
+      "specialty": "Cardiology",
+      "department": "Heart & Vascular Care",
+      "email": "ananya.rao@medpulse.md"
+    },
+    {
+      "id": "doc-2",
+      "name": "Dr. Vikram Mehta",
+      "specialty": "Internal Medicine",
+      "department": "General & Chronic Care",
+      "email": "vikram.mehta@medpulse.md"
+    },
+    {
+      "id": "doc-3",
+      "name": "Dr. Elena Vance",
+      "specialty": "Neurology",
+      "department": "Brain & Spine Center",
+      "email": "elena.vance@medpulse.md"
+    },
+    {
+      "id": "doc-4",
+      "name": "Dr. Suraj",
+      "specialty": "Orthopedics",
+      "department": "Bone & Joint Clinic",
+      "email": "suraj.test@medpulse.md"
+    }
+  ],
+  "patients": [
+    {
+      "id": "pat-101",
+      "patient_name": "Arjun Nair",
+      "doctor_name": "Dr. Vikram Mehta",
+      "symptoms": "Persistent dry cough and fever (101.4°F) for 3 days",
+      "prescription": "Azithromycin 500mg once daily x 3 days, Paracetamol 650mg SOS",
+      "notes": "Advise hydration; order chest X-ray if fever persists beyond 48 hours.",
+      "raw_ocr_text": "Patient: Arjun Nair | Temp: 101.4F | Dry cough 3d | Rx: Azithromycin 500mg OD x3d, Paracetamol 650mg"
+    },
+    {
+      "id": "pat-102",
+      "patient_name": "Priya Sharma",
+      "doctor_name": "Dr. Ananya Rao",
+      "symptoms": "Mild palpitations on exertion and borderline elevated BP (142/90)",
+      "prescription": "Amlodipine 5mg once every morning, Low-sodium diet",
+      "notes": "Home BP log for 2 weeks; schedule follow-up ECG.",
+      "raw_ocr_text": "Patient: Priya Sharma | BP: 142/90 | Mild palpitations | Rx: Amlodipine 5mg OD"
+    },
+    {
+      "id": "pat-103",
+      "patient_name": "Meera Iyer",
+      "doctor_name": "Dr. Elena Vance",
+      "symptoms": "Recurrent unilateral migraine with photophobia",
+      "prescription": "Sumatriptan 50mg at onset (max 2 tabs/24h), Vitamin B2 400mg daily",
+      "notes": "Maintain headache trigger diary; avoid bright screen exposure during aura.",
+      "raw_ocr_text": "Patient: Meera Iyer | Unilateral migraine + photophobia | Rx: Sumatriptan 50mg PRN, Riboflavin 400mg"
+    },
+    {
+      "id": "pat-104",
+      "patient_name": "Rohan Kulkarni",
+      "doctor_name": "Dr. Rajesh Kapoor",
+      "symptoms": "Right knee stiffness and mild swelling after jogging",
+      "prescription": "Ibuprofen 400mg twice daily after food x 5 days, Topical Diclofenac gel",
+      "notes": "RICE protocol for 48 hours; physiotherapy assessment next week.",
+      "raw_ocr_text": "Patient: Rohan Kulkarni | Rt knee stiffness | Rx: Ibuprofen 400mg BD x5d, Diclofenac gel"
+    }
+  ]
+}

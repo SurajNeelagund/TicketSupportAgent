@@ -5,32 +5,32 @@ const FILTERS = ["all", "open", "in_progress", "resolved"];
 
 const QUICK_REPLIES = [
   {
-    label: "Appointment Rescheduled",
-    text: "Hi! I've updated your doctor appointment as requested. You will receive a confirmation message shortly. Is there anything else I can help with?",
+    label: "EHR Sync Restored",
+    text: "Hi Doctor, we have refreshed your clinic EHR sync bridge. Please reload the encounter tab and let me know if the patient chart appears.",
   },
   {
-    label: "Visit Your Hospital",
-    text: "For an in-person check, please visit your assigned MedPulse hospital's outpatient desk where our medical team can assist you directly.",
+    label: "On-Call Specialist Paged",
+    text: "I have paged the On-Call Specialist for your department. They are reviewing the encounter details and will join or call you shortly.",
   },
   {
-    label: "Resent Video Link",
-    text: "I have resent your telehealth video link to your email. Please open it in Chrome or Safari and tap 'Allow' for your camera and microphone.",
+    label: "Telehealth Room Reset",
+    text: "Your telehealth room bridge has been reset. Please rejoin the room and have the patient refresh their browser link.",
   },
   {
-    label: "Lab / Rx Ready",
-    text: "Your doctor has signed off on your report and prescription—you can view and download them now under 'Health Records' in your portal.",
+    label: "EPCS Token Re-synced",
+    text: "Your E-Prescription (EPCS) signing token has been re-synced. You can now retry signing and routing the prescription.",
   },
   {
-    label: "Billing Adjusted",
-    text: "I've reviewed your visit invoice and processed the adjustment. The updated amount will reflect within 3–5 business days.",
+    label: "Payout Statement Sent",
+    text: "I've verified your consultation payout batch and sent the itemized statement to your registered hospital email.",
   },
 ];
 
 const QUICK_RESOLVE_NOTES = [
-  "Appointment rescheduled for patient",
-  "Advised in-person hospital visit",
-  "Telehealth link & audio issue fixed",
-  "Billing / refund adjustment processed",
+  "EHR sync & chart access restored",
+  "Connected requesting doctor with On-Call Specialist",
+  "Telehealth room bridge reset",
+  "EPCS / E-Prescription issue resolved",
 ];
 
 export default function AgentDashboard() {
@@ -38,7 +38,7 @@ export default function AgentDashboard() {
   const [filter, setFilter] = useState("all");
   const [selectedId, setSelectedId] = useState(null);
   const [activeConv, setActiveConv] = useState(null);
-  const [agentName, setAgentName] = useState("Sarah (Care Coordinator)");
+  const [agentName, setAgentName] = useState("Dr. Mehta (On-Call & Ops)");
   const [replyText, setReplyText] = useState("");
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef(null);
@@ -170,7 +170,7 @@ export default function AgentDashboard() {
       <div className="ticket-list-panel">
         <div className="panel-header">
           <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700 }}>
-            <TicketIcon size={17} /> Patient Tickets ({tickets.length})
+            <TicketIcon size={17} /> Doctor Tickets ({tickets.length})
           </div>
           <button className="btn" onClick={fetchTickets} style={{ padding: "5px 10px", fontSize: "0.78rem" }}>
             Refresh
@@ -192,7 +192,7 @@ export default function AgentDashboard() {
 
         <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--border)" }}>
           <label style={{ fontSize: "0.74rem", color: "var(--muted)", display: "block", marginBottom: 4 }}>
-            Care Coordinator Name
+            On-Call Doctor / Ops Name
           </label>
           <input
             className="input"
@@ -259,7 +259,7 @@ export default function AgentDashboard() {
                   {selectedTicket.ticket_number}: {selectedTicket.subject}
                 </div>
                 <div style={{ fontSize: "0.78rem", color: "var(--muted)", marginTop: 2 }}>
-                  Patient: {selectedTicket.customer_name}
+                  Doctor: {selectedTicket.customer_name}
                   {selectedTicket.customer_email ? ` (${selectedTicket.customer_email})` : ""} •{" "}
                   {selectedTicket.summary}
                 </div>
@@ -345,7 +345,7 @@ export default function AgentDashboard() {
                   placeholder={
                     selectedTicket.status === "resolved"
                       ? "Ticket is resolved."
-                      : "Reply directly to the patient (or pick a Quick Reply above)..."
+                      : "Reply directly to the requesting doctor (or pick a Quick Reply above)..."
                   }
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}

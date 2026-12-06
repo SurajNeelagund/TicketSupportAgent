@@ -7,11 +7,13 @@ from pydantic import BaseModel
 
 from .ai_agent import generate_support_reply
 from .config import settings
+from .ocr_service import extract_clinical_ocr
 from .store import ConversationRecord, TicketRecord, store, utc_now_iso
 from .voice_pipecat import run_pipecat_voice_turn, synthesize_speech_b64, transcribe_audio
+from .voice_record_service import extract_clinical_from_voice
 from .ws_manager import ws_manager
 
-app = FastAPI(title="MedPulse MD — AI + Pipecat Voice Patient Support")
+app = FastAPI(title="MedPulse MD — Doctor Support, Ticket Escalation & Clinical OCR")
 
 app.add_middleware(
     CORSMiddleware,
@@ -58,6 +60,16 @@ class AgentReplyRequest(BaseModel):
 class ResolveTicketRequest(BaseModel):
     agent_name: str = "Care Coordinator"
     resolution_note: str = "Resolved by Care Coordinator."
+
+
+class SaveClinicalRecordRequest(BaseModel):
+    doctor_name: str = "Attending Physician"
+    patient_name: str
+    symptoms: str = ""
+    prescription: str = ""
+    notes: str = ""
+    raw_ocr_text: str = ""
+    source_filename: str = ""
 
 
 # ---------- Helpers ----------
@@ -138,11 +150,11 @@ async def start_conversation(req: StartConversationRequest):
     await store.add_message(
         conv,
         sender_type="ai",
-        sender_name="MedPulse Support",
+        sender_name="MedPulse Doctor Support",
         content=(
-            f"Hello {conv.customer_name}! Welcome to MedPulse MD Patient Support. "
-            "I can help with doctor appointments, telehealth video links, lab reports, and visit billing "
-            "via chat or voice. If your issue needs human follow-up after troubleshooting, I'll connect you with a Care Coordinator."
+            f"Welcome, {conv.customer_name}! I'm your MedPulse MD Assistant. "
+            "I can help troubleshoot EHR syncing, telehealth rooms, e-prescriptions, clinic schedules, "
+            "or raise a ticket to reach an On-Call Specialist or Medical Ops team."
         ),
         channel="text",
     )
@@ -191,6 +203,7 @@ async def send_message(conversation_id: str, req: SendMessageRequest):
         user_message=content,
         history=history,
         ai_turns_so_far=conv.ai_turns,
+        clinical_records=store.list_clinical_records(),
     )
     conv.ai_turns += 1
 
@@ -203,6 +216,19 @@ async def send_message(conversation_id: str, req: SendMessageRequest):
     )
     ai_payload = ai_msg.to_dict()
     await ws_manager.broadcast_to_conversation(conv.id, {"type": "new_message", "message": ai_payload})
+
+    created_record = None
+    if decision.new_record and decision.new_record.get("patient_name"):
+        rec = await store.add_clinical_record(
+            doctor_name=conv.customer_name,
+            patient_name=decision.new_record["patient_name"],
+            symptoms=decision.new_record.get("symptoms", ""),
+            prescription=decision.new_record.get("prescription", ""),
+            notes=decision.new_record.get("notes", ""),
+            raw_ocr_text="",
+            source_filename="ai_assistant_chat",
+        )
+        created_record = rec.to_dict()
 
     ticket = None
     if decision.should_escalate:
@@ -221,6 +247,7 @@ async def send_message(conversation_id: str, req: SendMessageRequest):
         "ai_message": ai_payload,
         "mode": conv.mode,
         "ai_turns": conv.ai_turns,
+        "created_record": created_record,
         "ticket": ticket.to_dict() if ticket else None,
     }
 
@@ -302,6 +329,7 @@ async def voice_turn(conversation_id: str, req: VoiceTurnRequest):
         transcript=transcript,
         history=history,
         ai_turns_so_far=conv.ai_turns,
+        clinical_records=store.list_clinical_records(),
     )
     conv.ai_turns += 1
 
@@ -314,6 +342,19 @@ async def voice_turn(conversation_id: str, req: VoiceTurnRequest):
     )
     ai_payload = ai_msg.to_dict()
     await ws_manager.broadcast_to_conversation(conv.id, {"type": "new_message", "message": ai_payload})
+
+    created_record = None
+    if decision.new_record and decision.new_record.get("patient_name"):
+        rec = await store.add_clinical_record(
+            doctor_name=conv.customer_name,
+            patient_name=decision.new_record["patient_name"],
+            symptoms=decision.new_record.get("symptoms", ""),
+            prescription=decision.new_record.get("prescription", ""),
+            notes=decision.new_record.get("notes", ""),
+            raw_ocr_text="",
+            source_filename="ai_assistant_voice",
+        )
+        created_record = rec.to_dict()
 
     ticket = None
     if decision.should_escalate:
@@ -333,6 +374,7 @@ async def voice_turn(conversation_id: str, req: VoiceTurnRequest):
         "audio_b64": audio_b64,
         "mode": conv.mode,
         "ai_turns": conv.ai_turns,
+        "created_record": created_record,
         "ticket": ticket.to_dict() if ticket else None,
     }
 
@@ -447,6 +489,60 @@ async def resolve_ticket(ticket_id: str, req: ResolveTicketRequest):
     )
     await ws_manager.broadcast_to_agents({"type": "ticket_updated", "ticket": ticket_data})
     return ticket_data
+
+
+# ---------- Doctor Workspace & OCR Endpoints ----------
+
+@app.post("/api/doctor/ocr")
+async def doctor_ocr_extract(image: UploadFile = File(...)):
+    raw_bytes = await image.read()
+    try:
+        extracted = await extract_clinical_ocr(
+            raw_bytes,
+            mime_type=image.content_type or "image/png",
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        **extracted,
+        "source_filename": image.filename or "uploaded_image",
+    }
+
+
+@app.post("/api/doctor/voice-record")
+async def doctor_voice_extract(audio: UploadFile = File(...)):
+    raw_bytes = await audio.read()
+    try:
+        extracted = await extract_clinical_from_voice(
+            raw_bytes,
+            mime_type=audio.content_type or "audio/webm",
+            filename=audio.filename or "dictation.webm",
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        **extracted,
+        "source_filename": audio.filename or "voice_dictation",
+    }
+
+
+@app.get("/api/doctor/records")
+async def list_clinical_records():
+    return store.list_clinical_records()
+
+
+@app.post("/api/doctor/records")
+async def create_clinical_record(req: SaveClinicalRecordRequest):
+    rec = await store.add_clinical_record(
+        doctor_name=req.doctor_name,
+        patient_name=req.patient_name,
+        symptoms=req.symptoms,
+        prescription=req.prescription,
+        notes=req.notes,
+        raw_ocr_text=req.raw_ocr_text,
+        source_filename=req.source_filename,
+    )
+    return rec.to_dict()
 
 
 # ---------- WebSockets ----------
