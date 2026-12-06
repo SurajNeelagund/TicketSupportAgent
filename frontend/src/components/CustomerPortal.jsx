@@ -4,7 +4,6 @@ import {
   Headphones,
   HeartPulse,
   Mic,
-  PhoneCall,
   RefreshCw,
   Send,
   Square,
@@ -17,16 +16,16 @@ import {
 const STORAGE_KEY = "medpulse_conv_id";
 
 const QUICK_PROMPTS = [
-  "Change or book my doctor visit",
-  "Trouble joining my video call",
-  "Find my lab report or prescription",
-  "Question about my hospital bill",
+  "Check Arjun Nair's saved prescription",
+  "EHR patient chart is not syncing",
+  "Telehealth consultation room audio issue",
+  "Need to reach an On-Call Specialist",
 ];
 
-export default function CustomerPortal({ health }) {
+export default function CustomerPortal({ health, activeDoctor }) {
   const [conversation, setConversation] = useState(null);
-  const [customerName, setCustomerName] = useState("");
-  const [customerEmail, setCustomerEmail] = useState("");
+  const [customerName, setCustomerName] = useState(activeDoctor?.name || "");
+  const [customerEmail, setCustomerEmail] = useState(activeDoctor?.email || "");
   const [inputText, setInputText] = useState("");
   const [loading, setLoading] = useState(false);
   const [voiceMode, setVoiceMode] = useState(false);
@@ -44,6 +43,13 @@ export default function CustomerPortal({ health }) {
   const audioRef = useRef(null);
   const voiceModeRef = useRef(voiceMode);
   const autoSpeakRef = useRef(autoSpeak);
+
+  useEffect(() => {
+    if (activeDoctor?.name && !conversation) {
+      setCustomerName(activeDoctor.name);
+      setCustomerEmail(activeDoctor.email || "");
+    }
+  }, [activeDoctor?.name]);
 
   useEffect(() => {
     voiceModeRef.current = voiceMode;
@@ -366,22 +372,22 @@ export default function CustomerPortal({ health }) {
               <HeartPulse size={21} />
             </div>
             <div>
-              <h2 style={{ fontSize: "1.18rem" }}>MedPulse MD Patient Support</h2>
+              <h2 style={{ fontSize: "1.18rem" }}>MedPulse MD Doctor Support</h2>
               <p style={{ fontSize: "0.82rem", color: "var(--muted)" }}>
-                Instant help with visits, telehealth, records & Care Coordinator handoff
+                EHR, Telehealth, E-Rx troubleshooting & On-Call Doctor escalation
               </p>
             </div>
           </div>
 
           <div className="feature-badges">
-            <span className="pill sky">Appointments</span>
-            <span className="pill sky">Telehealth Video</span>
-            <span className="pill sky">Billing & Records</span>
+            <span className="pill sky">EHR & Charts</span>
+            <span className="pill sky">Telehealth Rooms</span>
+            <span className="pill sky">Reach On-Call Doctors</span>
           </div>
 
           <input
             className="input"
-            placeholder="Your Name (e.g., Priya Sharma)"
+            placeholder="Doctor Name (e.g., Dr. Ananya Rao)"
             value={customerName}
             onChange={(e) => setCustomerName(e.target.value)}
             required
@@ -389,7 +395,7 @@ export default function CustomerPortal({ health }) {
           <input
             className="input"
             type="email"
-            placeholder="Email (optional, for visit updates)"
+            placeholder="Hospital / Clinic Email (optional)"
             value={customerEmail}
             onChange={(e) => setCustomerEmail(e.target.value)}
           />
@@ -420,11 +426,11 @@ export default function CustomerPortal({ health }) {
               <>Resolved</>
             ) : isHuman ? (
               <>
-                <Headphones size={14} /> Care Coordinator Connected
+                <Headphones size={14} /> On-Call / Ops Desk Connected
               </>
             ) : (
               <>
-                <HeartPulse size={14} /> MedPulse Support
+                <HeartPulse size={14} /> MedPulse Doctor Assistant
               </>
             )}
           </span>
@@ -438,11 +444,12 @@ export default function CustomerPortal({ health }) {
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <button
             type="button"
-            className={`btn ${voiceMode ? "btn-primary" : ""}`}
-            onClick={() => setVoiceMode((v) => !v)}
-            disabled={isResolved}
+            className="btn"
+            onClick={() => setAutoSpeak((v) => !v)}
+            title="Toggle spoken voice replies"
           >
-            <PhoneCall size={15} /> {voiceMode ? "Voice On" : "Speak Instead"}
+            {autoSpeak ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            {autoSpeak ? "Audio On" : "Muted"}
           </button>
 
           {!conversation.ticket && !isResolved && aiTurns >= 1 && (
@@ -464,7 +471,7 @@ export default function CustomerPortal({ health }) {
               }
             >
               <TicketIcon size={15} />
-              {canEscalate ? "Still Need Help? Connect to Staff" : `Checking (${aiTurns}/${minTurns})`}
+              {canEscalate ? "Still Unresolved? Reach On-Call / Ops" : `Troubleshooting (${aiTurns}/${minTurns})`}
             </button>
           )}
 
@@ -521,56 +528,34 @@ export default function CustomerPortal({ health }) {
       </div>
 
       <div className="composer-area">
-        {error && <div style={{ color: "#fda4af", fontSize: "0.82rem" }}>{error}</div>}
-
-        {voiceMode && !isResolved && (
-          <div className="voice-bar">
-            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <button
-                type="button"
-                className={`mic-btn ${recording ? "listening" : ""}`}
-                onClick={toggleRecording}
-                disabled={loading}
-                title={recording ? "Stop & send recording" : "Start voice recording"}
-              >
-                {recording ? <Square size={18} /> : <Mic size={20} />}
-              </button>
-              <div>
-                <div style={{ fontWeight: 600, fontSize: "0.88rem" }}>
-                  {recording
-                    ? `Recording 0:${String(recordSeconds).padStart(2, "0")} — Tap to Send`
-                    : "Voice Support"}
-                </div>
-                <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>{voiceStatus}</div>
-              </div>
-            </div>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setAutoSpeak((v) => !v)}
-              title="Toggle voice playback for replies"
-            >
-              {autoSpeak ? <Volume2 size={15} /> : <VolumeX size={15} />}
-              {autoSpeak ? "Audio On" : "Muted"}
-            </button>
-          </div>
-        )}
+        {error && <div style={{ color: "var(--rose)", fontSize: "0.82rem" }}>{error}</div>}
 
         <form className="composer-row" onSubmit={sendTextMessage}>
           <input
             className="input"
             placeholder={
-              isResolved
+              recording
+                ? `Recording 0:${String(recordSeconds).padStart(2, "0")} — Tap stop to send voice...`
+                : isResolved
                 ? "This session is resolved. Click 'New Session' to start another."
                 : isHuman
-                ? "Message your Care Coordinator..."
-                : "Ask about doctor appointments, telehealth links, lab reports, or billing..."
+                ? "Message the On-Call Doctor / Ops Desk..."
+                : "Type a message or tap the mic to speak..."
             }
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
-            disabled={loading || isResolved}
+            disabled={loading || isResolved || recording}
           />
-          <button className="btn btn-primary" type="submit" disabled={loading || isResolved || !inputText.trim()}>
+          <button
+            type="button"
+            className={`mic-inline ${recording ? "listening" : ""}`}
+            onClick={toggleRecording}
+            disabled={loading || isResolved}
+            title={recording ? "Stop & send voice message" : "Speak your message"}
+          >
+            {recording ? <Square size={17} /> : <Mic size={18} />}
+          </button>
+          <button className="btn btn-primary" type="submit" disabled={loading || isResolved || recording || !inputText.trim()}>
             <Send size={16} /> Send
           </button>
         </form>

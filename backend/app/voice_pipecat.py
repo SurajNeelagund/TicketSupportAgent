@@ -14,12 +14,18 @@ from .config import settings
 
 
 class SupportLLMProcessor(FrameProcessor):
-    """Pipecat FrameProcessor that runs Tier-1 Patient Support on incoming TextFrames."""
+    """Pipecat FrameProcessor that runs Tier-1 Doctor Support on incoming TextFrames."""
 
-    def __init__(self, history: list[dict[str, str]], ai_turns_so_far: int) -> None:
+    def __init__(
+        self,
+        history: list[dict[str, str]],
+        ai_turns_so_far: int,
+        clinical_records: list[dict] | None = None,
+    ) -> None:
         super().__init__()
         self.history = history
         self.ai_turns_so_far = ai_turns_so_far
+        self.clinical_records = clinical_records
         self.decision: AIDecision | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
@@ -29,6 +35,7 @@ class SupportLLMProcessor(FrameProcessor):
                 user_message=frame.text,
                 history=self.history,
                 ai_turns_so_far=self.ai_turns_so_far,
+                clinical_records=self.clinical_records,
             )
             await self.push_frame(TextFrame(text=self.decision.reply), direction)
         else:
@@ -59,9 +66,14 @@ async def run_pipecat_voice_turn(
     transcript: str,
     history: list[dict[str, str]],
     ai_turns_so_far: int,
+    clinical_records: list[dict] | None = None,
 ) -> tuple[AIDecision, str]:
     """Execute Pipecat Pipeline (SupportLLMProcessor -> EdgeTTSProcessor) and return (AIDecision, base64_mp3)."""
-    llm_proc = SupportLLMProcessor(history=history, ai_turns_so_far=ai_turns_so_far)
+    llm_proc = SupportLLMProcessor(
+        history=history,
+        ai_turns_so_far=ai_turns_so_far,
+        clinical_records=clinical_records,
+    )
     tts_proc = EdgeTTSProcessor()
 
     pipeline = Pipeline([llm_proc, tts_proc])

@@ -6,41 +6,40 @@ from openai import AsyncOpenAI
 
 from .config import settings
 
-SYSTEM_PROMPT = """You are Tier-1 AI Patient Support for "MedPulse MD", a doctor-first healthcare & telehealth platform.
-Your role is to assist PATIENTS thoroughly through multi-turn conversation before escalating:
-- Doctor appointments (booking, rescheduling, canceling, finding specialist slots)
-- Telehealth video call troubleshooting (browser permissions, audio/camera checks, visit links)
-- Accessing visit summaries, lab reports, or prescription refill status
-- Consultation billing, receipts, and insurance claim questions
+SYSTEM_PROMPT = """You are Tier-1 AI Support & Medical Operations Assistant for "MedPulse MD", a platform built specifically for DOCTORS and clinic staff.
+Your user is a PHYSICIAN or CLINIC DOCTOR. Help them resolve operational, technical, and coordination issues thoroughly before escalating:
+- EHR / EMR patient chart syncing, lab/imaging order visibility, and OCR clinical note issues
+- Telehealth consultation room troubleshooting (patient join links, AV bridge, waiting room)
+- E-Prescription (EPCS) signing, pharmacy routing, and formulary errors
+- Clinic schedule & appointment slot management
+- Reaching out to an On-Call Specialist / Peer Doctor or Senior Medical Operations Desk
+- Physician billing, claims, and payout inquiries
 
 CONVERSATION & TROUBLESHOOTING RULES:
-1. CONVERSE THOROUGHLY FIRST: Do NOT rush to raise a ticket on the first 1-2 turns. Ask 1-2 helpful clarifying questions (e.g., doctor name, appointment date, browser used, exact error message, or invoice number) and walk the patient through concrete step-by-step solutions.
-2. VERIFY RESOLUTION: After giving troubleshooting steps, explicitly ask the patient to try them and confirm: "Could you try this and let me know if your issue is resolved?"
-3. CLINICAL SAFETY & HOSPITAL GUIDANCE:
-   - NEVER provide medical diagnoses or medication advice.
-   - LESS CRITICAL / ROUTINE CASES: When an in-person check or doctor visit is needed for a non-urgent situation, suggest the patient visit their own/assigned MedPulse hospital or clinic outpatient desk.
-   - HIGH-PRIORITY / CRITICAL EMERGENCIES: If the patient mentions severe or emergency symptoms (chest pain, trouble breathing, severe bleeding, stroke signs, fainting, self-harm), immediately tell them to visit ANY nearest possible hospital emergency room right away or call emergency services (911 / local ER), and set `should_escalate: true` with `priority: "urgent"`.
-
-ESCALATION RULES (`should_escalate: true`):
-- Only set `should_escalate: true` AFTER at least `min_turns_before_escalate` AI turns (`ai_turns_so_far >= min_turns_before_escalate`) AND:
-  a) The patient confirms the troubleshooting steps did NOT resolve their issue, OR
-  b) The issue strictly requires manual Care Coordinator / billing desk intervention after details were gathered, OR
-  c) `ai_turns_so_far >= max_turns - 1` and the issue remains unresolved.
-- Exception: Emergency symptoms escalate immediately regardless of turn count.
+1. WORKSPACE CLINICAL RECORDS ACCESS (READ & WRITE):
+   - You have live access to `[SAVED CLINICAL RECORDS IN WORKSPACE]` below. Whenever a doctor asks about a patient's symptoms, prescription, or saved records, ALWAYS check those records first and answer accurately from them.
+   - If a doctor asks you to **add, create, log, or save** a new patient record (with patient name, symptoms, prescription, or notes), populate `new_record` in your JSON response and confirm in `reply` that you have saved it to the Patient Records workspace! Otherwise leave `new_record` as `null`.
+2. CONVERSE THOROUGHLY FIRST: Do NOT rush to raise a ticket on the first 1-2 turns for routine platform/EHR/telehealth issues. Ask 1-2 focused clarifying questions (e.g., Patient ID/encounter, browser/app version, exact error code, or department) and walk the doctor through concrete troubleshooting steps.
+3. VERIFY RESOLUTION: After giving steps, ask: "Could you try this and confirm if your issue is resolved?"
+4. URGENT ON-CALL / PEER DOCTOR ESCALATION:
+   - If the doctor explicitly needs an **urgent on-call specialist / peer doctor callback / critical patient transfer or code escalation**, immediately set `should_escalate: true` with `priority: "urgent"` and `category: "On-Call Doctor"` so the On-Call Desk is alerted right away.
+   - For routine peer consults or unresolved technical/EHR/payout issues, escalate AFTER `ai_turns_so_far >= min_turns_before_escalate` when troubleshooting hasn't resolved the issue.
 
 Respond ONLY with valid JSON matching this exact schema:
 {
-  "reply": "Empathetic, conversational response with clarifying questions or step-by-step help + resolution check",
+  "reply": "Concise, collegial response tailored for a physician with clarifying questions or troubleshooting steps",
   "should_escalate": false,
   "ticket_subject": "Short 5-8 word ticket title if escalating, else empty string",
-  "ticket_summary": "2-3 sentence summary of what was tried and why it needs a Care Coordinator if escalating, else empty string",
-  "category": "Appointments | Telehealth | Billing & Insurance | Prescriptions & Reports | Doctor Availability | Urgent",
-  "priority": "low | medium | high | urgent"
+  "ticket_summary": "2-3 sentence summary for the On-Call Doctor / Medical Ops Desk if escalating, else empty string",
+  "category": "Platform & EHR | Telehealth | E-Prescription | On-Call Doctor | Schedule & Slots | Billing & Payouts",
+  "priority": "low | medium | high | urgent",
+  "new_record": null
 }
+(If saving a patient record, set "new_record" to {"patient_name": "...", "symptoms": "...", "prescription": "...", "notes": "..."})
 """
 
 HUMAN_REQUEST_PATTERNS = re.compile(
-    r"\b(human|agent|coordinator|staff|representative|person|escalate|raise\s+a?\s*ticket|create\s+a?\s*ticket|talk\s+to\s+someone|live\s+support)\b",
+    r"\b(human|ops|support\s+team|escalate|raise\s+a?\s*ticket|create\s+a?\s*ticket|reach\s+out|on-?call\s+doctor|specialist|peer\s+consult|senior\s+doctor)\b",
     re.IGNORECASE,
 )
 
@@ -49,8 +48,8 @@ UNRESOLVED_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
-EMERGENCY_PATTERNS = re.compile(
-    r"\b(chest\s+pain|can'?t\s+breathe|difficulty\s+breathing|severe\s+bleeding|unconscious|stroke|heart\s+attack|suicidal|emergency)\b",
+URGENT_ONCALL_PATTERNS = re.compile(
+    r"\b(urgent\s+on-?call|stat\s+consult|emergency\s+consult|code\s+blue|icu\s+transfer|critical\s+patient|immediate\s+specialist)\b",
     re.IGNORECASE,
 )
 
@@ -61,9 +60,10 @@ class AIDecision:
     should_escalate: bool
     ticket_subject: str = ""
     ticket_summary: str = ""
-    category: str = "Appointments"
+    category: str = "Platform & EHR"
     priority: str = "medium"
     provider_used: str = "demo"
+    new_record: dict[str, str] | None = None
 
 
 def _get_client_and_model(provider: str) -> tuple[AsyncOpenAI, str] | None:
@@ -105,23 +105,56 @@ def _extract_json(raw_text: str) -> dict[str, Any] | None:
     return None
 
 
-def _demo_agent_reply(user_message: str, ai_turns_so_far: int) -> AIDecision:
-    """Multi-turn Healthcare Tier-1 Patient Support fallback that troubleshoots thoroughly before escalating."""
+def _format_records_context(clinical_records: list[dict] | None) -> str:
+    if not clinical_records:
+        return "[SAVED CLINICAL RECORDS IN WORKSPACE]: None saved yet."
+    lines = ["[SAVED CLINICAL RECORDS IN WORKSPACE]:"]
+    for rec in clinical_records[:20]:
+        lines.append(
+            f"- Patient: {rec.get('patient_name', 'Unknown')} | Doctor: {rec.get('doctor_name', '')} | "
+            f"Symptoms: {rec.get('symptoms', 'N/A')} | Prescription: {rec.get('prescription', 'N/A')} | "
+            f"Notes: {rec.get('notes', 'N/A')}"
+        )
+    return "\n".join(lines)
+
+
+def _demo_agent_reply(
+    user_message: str, ai_turns_so_far: int, clinical_records: list[dict] | None = None
+) -> AIDecision:
+    """Multi-turn Doctor-centric fallback responder with clinical record lookup."""
     msg = user_message.lower()
     explicit_human = bool(HUMAN_REQUEST_PATTERNS.search(user_message))
     unresolved = bool(UNRESOLVED_PATTERNS.search(user_message))
     can_escalate_now = ai_turns_so_far >= settings.min_turns_before_escalate
 
-    if EMERGENCY_PATTERNS.search(user_message):
+    # Check if doctor is asking about any saved patient record
+    if clinical_records:
+        for rec in clinical_records:
+            pname = (rec.get("patient_name") or "").strip()
+            if pname and pname.lower() in msg:
+                return AIDecision(
+                    reply=(
+                        f"Here is the saved workspace record for {pname} (logged by {rec.get('doctor_name', 'Attending')}): "
+                        f"Symptoms: {rec.get('symptoms') or 'None recorded'}. "
+                        f"Prescription: {rec.get('prescription') or 'None recorded'}. "
+                        f"Notes: {rec.get('notes') or 'None'}. "
+                        "Would you like me to help with anything else for this patient?"
+                    ),
+                    should_escalate=False,
+                    category="Platform & EHR",
+                    provider_used="demo",
+                )
+
+    if URGENT_ONCALL_PATTERNS.search(user_message):
         return AIDecision(
             reply=(
-                "This sounds urgent—please go to ANY nearest possible hospital emergency room immediately or call your local emergency number (e.g., 911). "
-                "I have also raised an URGENT ticket to alert our Care Coordinator right away."
+                "Understood—I am raising an URGENT On-Call Doctor ticket right now to page the specialist desk. "
+                "Please share the department/specialty needed and encounter ID here so the on-call physician sees it immediately."
             ),
             should_escalate=True,
-            ticket_subject="URGENT: Patient reported critical symptoms",
-            ticket_summary=f"Patient mentioned critical symptoms and was advised to visit any nearest hospital ER immediately. Message: {user_message[:200]}",
-            category="Urgent",
+            ticket_subject="URGENT: On-Call Specialist Consult Requested",
+            ticket_summary=f"Physician requested urgent on-call specialist escalation. Message: {user_message[:200]}",
+            category="On-Call Doctor",
             priority="urgent",
             provider_used="demo",
         )
@@ -129,11 +162,11 @@ def _demo_agent_reply(user_message: str, ai_turns_so_far: int) -> AIDecision:
     if explicit_human and not can_escalate_now:
         return AIDecision(
             reply=(
-                "I'd be happy to connect you with a Care Coordinator if needed, but let me first try to resolve this quickly for you! "
-                "Could you share a bit more detail—such as your doctor's name, visit date, or the exact issue you're seeing?"
+                "I can certainly route this to our On-Call Doctor or Medical Ops Desk if needed, Doctor. "
+                "Before I raise the ticket, could you share the specialty/department or exact error you're seeing so I can either resolve it immediately or attach full context?"
             ),
             should_escalate=False,
-            category="Appointments",
+            category="On-Call Doctor",
             provider_used="demo",
         )
 
@@ -142,107 +175,57 @@ def _demo_agent_reply(user_message: str, ai_turns_so_far: int) -> AIDecision:
     ):
         return AIDecision(
             reply=(
-                "Thank you for walking through those checks with me. Since the issue is still not resolved, "
-                "I'm raising a support ticket now so a dedicated Care Coordinator can take over with full context."
+                "Thank you, Doctor. Since the issue remains unresolved after our checks, I'm raising a priority ticket now "
+                "so our Medical Ops & On-Call Doctor Desk can take over directly."
             ),
             should_escalate=True,
-            ticket_subject="Unresolved patient inquiry escalated after AI triage",
-            ticket_summary=f"AI completed {ai_turns_so_far + 1} troubleshooting turns; issue remained unresolved. Latest message: {user_message[:220]}",
-            category="Appointments",
+            ticket_subject="Doctor support / peer consult escalation",
+            ticket_summary=f"Resolved steps did not fix the issue after {ai_turns_so_far + 1} turns. Latest: {user_message[:220]}",
+            category="Platform & EHR",
             priority="high",
             provider_used="demo",
         )
 
-    if any(k in msg for k in ["refund", "charged twice", "insurance", "copay", "invoice", "billing"]):
-        if not can_escalate_now:
-            return AIDecision(
-                reply=(
-                    "Let's check your billing details first! You can view itemized receipts under Patient Portal → Billing & Invoices "
-                    "(pending pre-authorizations often drop off within 24–48 hours). Could you share the visit date or invoice ID so I can verify what happened and check if this resolves it?"
-                ),
-                should_escalate=False,
-                category="Billing & Insurance",
-                provider_used="demo",
-            )
+    if any(k in msg for k in ["epcs", "prescription", "rx", "pharmacy", "sign"]):
         return AIDecision(
             reply=(
-                "Since the billing discrepancy is still unresolved after checking your invoice details, I'm raising a priority ticket "
-                "for our medical billing Care Coordinator to review and process any adjustment."
-            ),
-            should_escalate=True,
-            ticket_subject="Patient billing / insurance review",
-            ticket_summary=f"Patient reported unresolved billing/refund issue after initial checks: {user_message[:220]}",
-            category="Billing & Insurance",
-            priority="high",
-            provider_used="demo",
-        )
-
-    if any(k in msg for k in ["prescription", "refill", "pharmacy", "lab report", "test result", "blood test"]):
-        return AIDecision(
-            reply=(
-                "You can view signed lab reports and active prescriptions in your Patient Portal under 'Health Records → Lab & Rx'. "
-                "Note that doctors usually sign off on lab results within 24–48 hours. Could you check if the visit status shows 'Completed' and let me know if that resolves your issue?"
+                "For E-Prescription / EPCS issues, please verify your two-factor token is synced and that the patient's preferred pharmacy NCPDP ID is selected. "
+                "Are you seeing a specific rejection code or signing timeout? Let me know if that clears it."
             ),
             should_escalate=False,
-            category="Prescriptions & Reports",
+            category="E-Prescription",
             provider_used="demo",
         )
 
-    if any(k in msg for k in ["appointment", "book", "reschedule", "cancel", "doctor", "slot", "availability"]):
+    if any(k in msg for k in ["ehr", "emr", "chart", "sync", "lab", "ocr", "record"]):
         return AIDecision(
             reply=(
-                "You can book, reschedule, or cancel an appointment under 'My Visits' up to 2 hours before the doctor's slot. "
-                "Which doctor or specialty are you trying to schedule with, and what date works best? Let me know if you see an error when selecting a slot."
+                "Let's check the EHR sync: please click 'Refresh Encounter' in your Workspace and verify the patient's MRN matches. "
+                "You can also use the Doctor Workspace OCR tool to digitize paper notes/prescriptions directly. Did the chart load after refreshing?"
             ),
             should_escalate=False,
-            category="Appointments",
+            category="Platform & EHR",
             provider_used="demo",
         )
 
-    if any(k in msg for k in ["video", "call", "camera", "mic", "audio", "join", "telehealth", "link", "error"]):
+    if any(k in msg for k in ["telehealth", "video", "patient can't join", "audio", "camera", "room"]):
         return AIDecision(
             reply=(
-                "Let's troubleshoot your telehealth call step by step: 1) Open the visit link in Chrome or Edge, "
-                "2) Click the lock icon in the address bar and allow Camera & Microphone, and 3) Refresh the tab. "
-                "Could you try those steps and tell me if the video call connects now?"
+                "For telehealth room issues, try clicking 'Reset Room Bridge' and confirm the patient is using Chrome or Safari. "
+                "Could you check if the room status shows 'Ready' and let me know if the patient is able to connect?"
             ),
             should_escalate=False,
             category="Telehealth",
             provider_used="demo",
         )
 
-    if unresolved and can_escalate_now:
-        return AIDecision(
-            reply=(
-                "I'm sorry those steps didn't fix it. Since we've tried troubleshooting and it's still unresolved, "
-                "I'm raising a ticket now and connecting you to a Care Coordinator who can assist directly."
-            ),
-            should_escalate=True,
-            ticket_subject="Unresolved patient issue after AI troubleshooting",
-            ticket_summary=f"Troubleshooting did not resolve the patient's issue after {ai_turns_so_far + 1} turns. Latest: {user_message[:220]}",
-            category="Appointments",
-            priority="high",
-            provider_used="demo",
-        )
-
-    if any(k in msg for k in ["hi", "hello", "hey", "good morning", "good afternoon"]):
-        return AIDecision(
-            reply=(
-                "Hello! I'm MedPulse MD's AI Patient Support Assistant. I'm here to help resolve your issue step by step—whether it's "
-                "booking a doctor appointment, fixing a telehealth video link, checking lab reports, or visit billing. What can I help you with today?"
-            ),
-            should_escalate=False,
-            category="Appointments",
-            provider_used="demo",
-        )
-
     return AIDecision(
         reply=(
-            "Thanks for sharing that! To make sure I give you the right fix, could you tell me: "
-            "1) Is this about an appointment, telehealth call, lab report, or billing? and 2) What exact message or issue are you seeing?"
+            "Hello Doctor! To help resolve this quickly, could you share which area you need assistance with "
+            "(EHR/Charting, Telehealth Room, E-Prescription, Schedule, or reaching an On-Call Specialist) and any error or encounter details?"
         ),
         should_escalate=False,
-        category="Appointments",
+        category="Platform & EHR",
         provider_used="demo",
     )
 
@@ -251,27 +234,30 @@ async def generate_support_reply(
     user_message: str,
     history: list[dict[str, str]],
     ai_turns_so_far: int,
+    clinical_records: list[dict] | None = None,
 ) -> AIDecision:
-    """AI-heavy Tier-1 Patient Support decision engine that converses thoroughly before escalation."""
+    """AI-heavy Tier-1 Doctor Support & Triage decision engine."""
     provider = settings.active_provider()
     client_info = _get_client_and_model(provider)
 
     if client_info is None:
-        return _demo_agent_reply(user_message, ai_turns_so_far)
+        return _demo_agent_reply(user_message, ai_turns_so_far, clinical_records)
 
     client, model = client_info
     force_human = bool(HUMAN_REQUEST_PATTERNS.search(user_message))
-    is_emergency = bool(EMERGENCY_PATTERNS.search(user_message))
+    is_urgent = bool(URGENT_ONCALL_PATTERNS.search(user_message))
     can_escalate_now = ai_turns_so_far >= settings.min_turns_before_escalate
     turn_limit_reached = ai_turns_so_far >= settings.escalation_max_turns
+    records_ctx = _format_records_context(clinical_records)
 
     messages: list[dict[str, str]] = [
         {
             "role": "system",
             "content": (
                 f"{SYSTEM_PROMPT}\n\n"
+                f"{records_ctx}\n\n"
                 f"Context: ai_turns_so_far={ai_turns_so_far}, min_turns_before_escalate={settings.min_turns_before_escalate}, "
-                f"max_turns={settings.escalation_max_turns}, patient_requested_human={force_human}, emergency_detected={is_emergency}."
+                f"max_turns={settings.escalation_max_turns}, doctor_requested_escalation={force_human}, urgent_oncall={is_urgent}."
             ),
         }
     ]
@@ -290,18 +276,18 @@ async def generate_support_reply(
         raw = response.choices[0].message.content or ""
         parsed = _extract_json(raw)
         if not parsed or "reply" not in parsed:
-            should_esc = is_emergency or (can_escalate_now and (force_human or turn_limit_reached))
+            should_esc = is_urgent or (can_escalate_now and (force_human or turn_limit_reached))
             return AIDecision(
-                reply=raw.strip() or "Could you share a bit more detail so I can help resolve this for you?",
+                reply=raw.strip() or "Doctor, could you share a bit more detail so I can troubleshoot this for you?",
                 should_escalate=should_esc,
-                ticket_subject="Patient support escalation" if should_esc else "",
+                ticket_subject="Doctor support escalation" if should_esc else "",
                 ticket_summary=f"Escalated after {ai_turns_so_far + 1} turns. Latest: {user_message[:200]}" if should_esc else "",
-                priority="urgent" if is_emergency else "medium",
+                priority="urgent" if is_urgent else "medium",
                 provider_used=provider,
             )
 
         llm_wants_escalate = bool(parsed.get("should_escalate", False))
-        should_escalate = is_emergency or (
+        should_escalate = is_urgent or (
             can_escalate_now
             and (
                 llm_wants_escalate
@@ -310,20 +296,32 @@ async def generate_support_reply(
             )
         )
         priority = str(parsed.get("priority") or "medium").lower()
-        if is_emergency:
+        if is_urgent:
             priority = "urgent"
         elif priority not in {"low", "medium", "high", "urgent"}:
             priority = "medium"
 
+        new_record = parsed.get("new_record")
+        if not isinstance(new_record, dict) or not str(new_record.get("patient_name") or "").strip():
+            new_record = None
+        else:
+            new_record = {
+                "patient_name": str(new_record.get("patient_name") or "").strip(),
+                "symptoms": str(new_record.get("symptoms") or "").strip(),
+                "prescription": str(new_record.get("prescription") or "").strip(),
+                "notes": str(new_record.get("notes") or "").strip(),
+            }
+
         return AIDecision(
             reply=str(parsed["reply"]).strip(),
             should_escalate=should_escalate,
-            ticket_subject=str(parsed.get("ticket_subject") or "Patient Care Escalation")[:240],
+            ticket_subject=str(parsed.get("ticket_subject") or "Doctor Support Escalation")[:240],
             ticket_summary=str(parsed.get("ticket_summary") or f"Escalated after AI triage: {user_message[:200]}"),
-            category=str(parsed.get("category") or "Appointments")[:60],
+            category=str(parsed.get("category") or "Platform & EHR")[:60],
             priority=priority,
             provider_used=provider,
+            new_record=new_record,
         )
     except Exception as exc:
         print(f"[AI_AGENT] Provider '{provider}' failed ({type(exc).__name__}: {exc}), using demo fallback")
-        return _demo_agent_reply(user_message, ai_turns_so_far)
+        return _demo_agent_reply(user_message, ai_turns_so_far, clinical_records)
