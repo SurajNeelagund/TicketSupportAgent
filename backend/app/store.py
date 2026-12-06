@@ -197,6 +197,34 @@ class InMemoryStore:
     def list_clinical_records(self) -> list[dict]:
         return [r.to_dict() for r in self.clinical_records]
 
+    async def update_clinical_record(
+        self,
+        record_id: str,
+        doctor_name: str,
+        patient_name: str,
+        symptoms: str,
+        prescription: str,
+        notes: str,
+    ) -> ClinicalRecord | None:
+        async with self.lock:
+            for rec in self.clinical_records:
+                if rec.id == record_id:
+                    rec.doctor_name = doctor_name.strip() or rec.doctor_name
+                    rec.patient_name = patient_name.strip() or rec.patient_name
+                    rec.symptoms = symptoms.strip()
+                    rec.prescription = prescription.strip()
+                    rec.notes = notes.strip()
+                    return rec
+            return None
+
+    async def delete_clinical_record(self, record_id: str) -> bool:
+        async with self.lock:
+            for i, rec in enumerate(self.clinical_records):
+                if rec.id == record_id:
+                    self.clinical_records.pop(i)
+                    return True
+            return False
+
     def serialize_conversation(self, conv: ConversationRecord) -> dict:
         ticket = self.tickets.get(conv.ticket_id) if conv.ticket_id else None
         return {

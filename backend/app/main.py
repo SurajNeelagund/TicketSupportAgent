@@ -550,6 +550,29 @@ async def create_clinical_record(req: SaveClinicalRecordRequest):
     return rec.to_dict()
 
 
+@app.put("/api/doctor/records/{record_id}")
+async def update_clinical_record(record_id: str, req: SaveClinicalRecordRequest):
+    rec = await store.update_clinical_record(
+        record_id=record_id,
+        doctor_name=req.doctor_name,
+        patient_name=req.patient_name,
+        symptoms=req.symptoms,
+        prescription=req.prescription,
+        notes=req.notes,
+    )
+    if not rec:
+        raise HTTPException(status_code=404, detail="Clinical record not found")
+    return rec.to_dict()
+
+
+@app.delete("/api/doctor/records/{record_id}")
+async def delete_clinical_record(record_id: str):
+    deleted = await store.delete_clinical_record(record_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Clinical record not found")
+    return {"deleted": True, "id": record_id}
+
+
 # ---------- WebSockets ----------
 
 @app.websocket("/ws/chat/{conversation_id}")

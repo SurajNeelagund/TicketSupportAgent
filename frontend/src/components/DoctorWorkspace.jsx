@@ -4,11 +4,14 @@ import {
   FileText,
   Keyboard,
   Mic,
+  Pencil,
   PlusCircle,
   Search,
   Sparkles,
   Square,
+  Trash2,
   Upload,
+  X,
 } from "lucide-react";
 
 export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
@@ -25,6 +28,7 @@ export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  const [editingId, setEditingId] = useState(null);
 
   const mediaRecorderRef = useRef(null);
   const streamRef = useRef(null);
@@ -48,7 +52,7 @@ export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
     fetch("/api/doctor/records")
       .then((r) => (r.ok ? r.json() : []))
       .then(setRecords)
-      .catch(() => {});
+      .catch(() => { });
 
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
@@ -78,8 +82,14 @@ export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
       fd.append("image", selectedFile);
       const res = await fetch("/api/doctor/ocr", { method: "POST", body: fd });
       if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.detail || "Could not read text from image.");
+        const raw = await res.text();
+        let msg = `OCR failed (${res.status})`;
+        try {
+          msg = JSON.parse(raw).detail || msg;
+        } catch {
+          if (raw) msg = raw.slice(0, 140);
+        }
+        throw new Error(msg);
       }
       const data = await res.json();
       setForm({
@@ -112,8 +122,14 @@ export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
       fd.append("audio", blob, `dictation.${ext}`);
       const res = await fetch("/api/doctor/voice-record", { method: "POST", body: fd });
       if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.detail || "Could not process voice dictation.");
+        const raw = await res.text();
+        let msg = `Voice dictation failed (${res.status})`;
+        try {
+          msg = JSON.parse(raw).detail || msg;
+        } catch {
+          if (raw) msg = raw.slice(0, 140);
+        }
+        throw new Error(msg);
       }
       const data = await res.json();
       setForm({
@@ -151,8 +167,8 @@ export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
       const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : "";
+          ? "audio/webm"
+          : "";
       const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       chunksRef.current = [];
       recorder.ondataavailable = (e) => {
@@ -177,6 +193,50 @@ export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
     }
   };
 
+  const startEdit = (rec) => {
+    setEditingId(rec.id);
+    setDoctorName(rec.doctor_name || doctorName);
+    setForm({
+      patient_name: rec.patient_name || "",
+      symptoms: rec.symptoms || "",
+      prescription: rec.prescription || "",
+      notes: rec.notes || "",
+      raw_ocr_text: rec.raw_ocr_text || "",
+      source_filename: rec.source_filename || "",
+    });
+    setInputMode("manual");
+    setError("");
+    setSuccessMsg(`Editing record for ${rec.patient_name}`);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setForm({
+      patient_name: "",
+      symptoms: "",
+      prescription: "",
+      notes: "",
+      raw_ocr_text: "",
+      source_filename: "",
+    });
+    setSuccessMsg("");
+    setError("");
+  };
+
+  const deleteRecord = async (id, patientName) => {
+    setError("");
+    setSuccessMsg("");
+    try {
+      const res = await fetch(`/api/doctor/records/${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to delete record.");
+      setRecords((prev) => prev.filter((r) => r.id !== id));
+      if (editingId === id) cancelEdit();
+      setSuccessMsg(`Deleted record for ${patientName}.`);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
   const saveRecord = async (e) => {
     e.preventDefault();
     if (!form.patient_name.trim()) {
@@ -187,14 +247,23 @@ export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
     setError("");
     setSuccessMsg("");
     try {
-      const res = await fetch("/api/doctor/records", {
-        method: "POST",
+      const url = editingId ? `/api/doctor/records/${editingId}` : "/api/doctor/records";
+      const method = editingId ? "PUT" : "POST";
+      const res = await fetch(url, {
+        method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ doctor_name: doctorName, ...form }),
       });
-      if (!res.ok) throw new Error("Failed to save record.");
+      if (!res.ok) throw new Error(editingId ? "Failed to update record." : "Failed to save record.");
       const saved = await res.json();
-      setRecords((prev) => [saved, ...prev]);
+      if (editingId) {
+        setRecords((prev) => prev.map((r) => (r.id === saved.id ? saved : r)));
+        setEditingId(null);
+        setSuccessMsg(`Updated record for ${saved.patient_name}.`);
+      } else {
+        setRecords((prev) => [saved, ...prev]);
+        setSuccessMsg(`Saved record for ${saved.patient_name}. Your Assistant can now reference it in chat.`);
+      }
       setForm({
         patient_name: "",
         symptoms: "",
@@ -205,7 +274,6 @@ export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
       });
       setSelectedFile(null);
       setPreviewUrl("");
-      setSuccessMsg(`Saved record for ${saved.patient_name}. Your Assistant can now reference it in chat.`);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -229,7 +297,9 @@ export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
       <div className="workspace-card">
         <div className="panel-header">
           <div>
-            <div style={{ fontWeight: 700, fontSize: "1.02rem" }}>New Patient Record</div>
+            <div style={{ fontWeight: 700, fontSize: "1.02rem" }}>
+              {editingId ? "Edit Patient Record" : "New Patient Record"}
+            </div>
             <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
               Capture via Image OCR, Voice Dictation, or Text
             </div>
@@ -358,11 +428,18 @@ export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
               {recording
                 ? `Recording 0:${String(recordSeconds).padStart(2, "0")}... (Tap Mic to Stop)`
                 : extracting
-                ? "Transcribing Voice..."
-                : saving
-                ? "Saving..."
-                : "Save Patient Record"}
+                  ? "Transcribing Voice..."
+                  : saving
+                    ? "Saving..."
+                    : editingId
+                      ? "Update Patient Record"
+                      : "Save Patient Record"}
             </button>
+            {editingId && (
+              <button type="button" className="btn" onClick={cancelEdit} title="Cancel editing">
+                <X size={16} /> Cancel
+              </button>
+            )}
           </div>
         </form>
       </div>
@@ -399,9 +476,29 @@ export default function DoctorWorkspace({ activeDoctor, doctors = [] }) {
               <div key={rec.id} className="record-item">
                 <div className="ticket-card-top">
                   <strong style={{ fontSize: "0.98rem" }}>{rec.patient_name}</strong>
-                  <span className="pill sky" style={{ padding: "3px 9px", fontSize: "0.72rem" }}>
-                    {rec.doctor_name}
-                  </span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span className="pill sky" style={{ padding: "3px 9px", fontSize: "0.72rem" }}>
+                      {rec.doctor_name}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: "4px 8px", fontSize: "0.75rem" }}
+                      onClick={() => startEdit(rec)}
+                      title="Edit record"
+                    >
+                      <Pencil size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: "4px 8px", fontSize: "0.75rem", color: "var(--rose)" }}
+                      onClick={() => deleteRecord(rec.id, rec.patient_name)}
+                      title="Delete record"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                 </div>
                 {rec.symptoms && (
                   <p className="record-line">

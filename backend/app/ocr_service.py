@@ -57,12 +57,42 @@ def _format_ocr_result(raw: str) -> dict:
 
 
 async def extract_clinical_ocr(image_bytes: bytes, mime_type: str = "image/png") -> dict:
-    """Run Vision OCR on an uploaded clinical/prescription image using Groq Vision or Gemini."""
+    """Run Vision OCR prioritizing Gemini first, with Groq Vision fallback."""
     if not image_bytes:
         raise RuntimeError("Uploaded image is empty.")
 
     clean_mime = mime_type.split(";")[0].strip() or "image/png"
     b64 = base64.b64encode(image_bytes).decode("ascii")
+    last_error = ""
+
+    if settings.gemini_api_key:
+        try:
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"gemini-3.1-flash-lite-preview:generateContent?key={settings.gemini_api_key}"
+            )
+            payload = {
+                "contents": [
+                    {
+                        "parts": [
+                            {"text": OCR_PROMPT},
+                            {"inline_data": {"mime_type": clean_mime, "data": b64}},
+                        ]
+                    }
+                ]
+            }
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(url, json=payload)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    raw = "".join(p.get("text", "") for p in parts).strip()
+                    return _format_ocr_result(raw)
+                last_error = f"Gemini OCR ({resp.status_code}): {resp.text[:200]}"
+                print(f"[OCR] {last_error}")
+        except Exception as exc:
+            last_error = f"Gemini OCR failed: {exc}"
+            print(f"[OCR] {last_error}")
 
     if settings.groq_api_key:
         try:
@@ -84,32 +114,7 @@ async def extract_clinical_ocr(image_bytes: bytes, mime_type: str = "image/png")
             raw = (resp.choices[0].message.content or "").strip()
             return _format_ocr_result(raw)
         except Exception as exc:
-            print(f"[OCR] Groq Vision failed ({type(exc).__name__}: {exc})")
-            if not settings.gemini_api_key:
-                raise RuntimeError(f"Groq Vision OCR failed: {exc}") from exc
+            last_error = f"Groq Vision OCR failed: {exc}"
+            print(f"[OCR] {last_error}")
 
-    if settings.gemini_api_key:
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-3.1-flash-lite-preview:generateContent?key={settings.gemini_api_key}"
-        )
-        payload = {
-            "contents": [
-                {
-                    "parts": [
-                        {"text": OCR_PROMPT},
-                        {"inline_data": {"mime_type": clean_mime, "data": b64}},
-                    ]
-                }
-            ]
-        }
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(url, json=payload)
-            if resp.status_code != 200:
-                raise RuntimeError(f"OCR service returned status {resp.status_code}: {resp.text[:200]}")
-            data = resp.json()
-            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            raw = "".join(p.get("text", "") for p in parts).strip()
-            return _format_ocr_result(raw)
-
-    raise RuntimeError("No Vision OCR key configured (set GROQ_API_KEY or GEMINI_API_KEY).")
+    raise RuntimeError(last_error or "No Vision OCR key configured (set GEMINI_API_KEY or GROQ_API_KEY).")
